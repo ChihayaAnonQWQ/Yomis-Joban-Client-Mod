@@ -47,7 +47,13 @@ public final class ScriptShutterCheck {
 		expect(shutter, "com.jsblock.script.ScriptEngine$Text", true, "draw-call builder");
 		expect(shutter, "com.jsblock.script.PIDSWrapper", true, "the pids object");
 		expect(shutter, "net.minecraft.resources.ResourceLocation", true, "Resources.id() return value");
-		expect(shutter, "org.mozilla.javascript.Context", true, "the engine itself");
+		// The engine itself, named by Class: the release jars relocate it to
+		// com.jsblock.shaded.rhino.*, so a literal name would assert the wrong thing.
+		expectClassAllowed(shutter, org.mozilla.javascript.Context.class);
+		// The shutter hides itself even though its package is allowed: a script that could reach it
+		// could read the rules and, worse, go through it into the engine.
+		expect(shutter, com.jsblock.script.ScriptClassShutter.class.getName(), false,
+				"the shutter hides itself despite its package being allowed");
 		expect(shutter, "java.lang.String", true, "strings");
 		expect(shutter, "java.util.ArrayList", true, "collections");
 		expect(shutter, "java.lang.Math", true, "math");

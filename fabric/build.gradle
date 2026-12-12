@@ -39,6 +39,27 @@ processResources {
 shadowJar {
 	configurations = [project.configurations.shadowCommon]
 	archiveClassifier = "dev-shadow"
+
+	/* Rhino must not appear in the jar as org.mozilla.*.
+
+	   Forge turns every mod jar into a JPMS automatic module, and an automatic module exports
+	   every package it contains. WorldEdit ships its own copy of Rhino, so with both mods
+	   loaded two modules exported org.mozilla.javascript.json and the module layer refused to
+	   resolve:
+
+	       java.lang.module.ResolutionException: Modules worldedit and jsblock export package
+	       org.mozilla.javascript.json to module konkrete
+
+	   That happens before any mod is constructed, so the game exits with nothing useful in
+	   latest.log. Relocating our copy removes the overlap; it also means a pack script cannot
+	   reach a Rhino another mod happens to provide.
+
+	   org.mozilla.* rather than org.mozilla.javascript.*: the artifact also carries
+	   org.mozilla.classfile (14 classes), which collides the same way.
+
+	   The sandbox allow-list derives the runtime package from Context.class, so it follows this
+	   relocation instead of naming it (see ScriptClassShutter#rhinoPackagePrefix). */
+	relocate 'org.mozilla', 'com.jsblock.shaded.rhino'
 }
 
 remapJar {

@@ -78,9 +78,18 @@ public final class ScriptClassShutter implements ClassShutter {
 				"mtr.data.Route",
 				"mtr.data.ScheduleEntry",
 				// This branch's scripting surface: Text/Texture/Rectangle, PIDSWrapper, helpers.
-				"com.jsblock.script.*",
-				// Rhino's own runtime classes are needed for the engine to function at all.
-				"org.mozilla.*"
+				// Derived, not named: the release jar is built by forgix, which moves every class
+				// of ours under fabric.com.jsblock.* / forge.com.jsblock.* so one jar can serve
+				// both loaders. A literal "com.jsblock.script.*" matches nothing there, and the
+				// shutter then refuses the engine's own wrapper objects -- a scripted PIDS panel
+				// draws black. Same class of bug as the mappings one above, one layer out.
+				packagePrefixOf(ScriptClassShutter.class) + "*",
+				// Rhino's own runtime classes are needed for the engine to function at all. The
+				// package is derived rather than named: the release jars relocate Rhino to
+				// com.jsblock.shaded.rhino so that Forge's module layer does not see a second
+				// copy of org.mozilla.* next to WorldEdit's, and a literal rule would then match
+				// nothing and lock the engine out of itself.
+				rhinoPackagePrefix() + "*"
 		);
 		allowClass(ResourceLocation.class, Component.class);
 		deny(
@@ -111,6 +120,27 @@ public final class ScriptClassShutter implements ClassShutter {
 
 	public void allow(String... classRules) {
 		allowed.addAll(Arrays.asList(classRules));
+	}
+
+	/** The given class's package with a trailing dot, ready to use as a {@code pkg.*} rule. */
+	static String packagePrefixOf(Class<?> type) {
+		final Package pkg = type.getPackage();
+		return (pkg == null ? type.getName().substring(0, type.getName().lastIndexOf('.')) : pkg.getName()) + ".";
+	}
+
+	/**
+	 * The package Rhino actually lives in at runtime, with a trailing dot.
+	 *
+	 * <p>{@code org.mozilla.} in development and in an unshaded build; {@code
+	 * com.jsblock.shaded.rhino.} in the release jars, where the shadow plugin moves it so the
+	 * mod does not export a second copy of Rhino's packages into Forge's module layer. Derived
+	 * from the class itself, so neither build has to be told which one it is.</p>
+	 */
+	static String rhinoPackagePrefix() {
+		final String name = org.mozilla.javascript.Context.class.getName();
+		final int marker = name.lastIndexOf(".javascript.");
+		final String root = marker < 0 ? name.substring(0, name.lastIndexOf('.')) : name.substring(0, marker);
+		return root + ".";
 	}
 
 	/**

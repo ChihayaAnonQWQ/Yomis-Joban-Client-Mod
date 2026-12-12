@@ -52,6 +52,12 @@ shadowJar {
 
 	configurations = [project.configurations.shadowCommon]
 	archiveClassifier = "dev-shadow"
+
+	/* Same relocation as the fabric module, and here it is the one that matters: the
+	   ResolutionException above was thrown by Forge's module layer before mod construction.
+	   Both halves are relocated because forgeJar and fabricJar are merged into one release
+	   jar -- leaving one half unrelocated would put org.mozilla.* straight back. */
+	relocate 'org.mozilla', 'com.jsblock.shaded.rhino'
 }
 
 remapJar {
