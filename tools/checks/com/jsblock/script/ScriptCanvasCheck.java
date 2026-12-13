@@ -46,6 +46,7 @@ public final class ScriptCanvasCheck {
 		checkSizeRules();
 		checkLeakBound();
 		checkThroughAScript();
+		checkSnapshotReuse();
 
 		System.out.println();
 		System.out.println(failures == 0 ? "RESULT: CANVAS OK" : "RESULT: " + failures + " FAILURE(S)");
@@ -314,6 +315,41 @@ public final class ScriptCanvasCheck {
 			pass(message);
 		} else {
 			fail(message);
+		}
+	}
+
+	/**
+	 * A canvas that redraws every frame must not allocate a buffer every frame.
+	 *
+	 * <p>{@code snapshotPixels} copies the whole image before handing it to the client thread; at
+	 * 1088x608 that is 661,504 ints, and an animating preset was measured uploading up to ~120
+	 * times a second across its panels. One array per upload is hundreds of MB/s of
+	 * young-generation garbage, which shows up as the occasional dropped frame rather than as an
+	 * error. This asserts the pool actually hands buffers back.</p>
+	 */
+	private static void checkSnapshotReuse() {
+		final GraphicsTexture canvas = new GraphicsTexture(32, 16);
+		try {
+			final long before = GraphicsTexture.snapshotAllocations();
+
+			final int[] first = canvas.takeSnapshotBuffer();
+			expect(GraphicsTexture.snapshotAllocations() - before == 1,
+					"the first snapshot buffer is allocated");
+
+			canvas.returnSnapshotBuffer(first);
+			final int[] second = canvas.takeSnapshotBuffer();
+			expect(second == first, "a returned buffer is handed out again rather than reallocated");
+			expect(GraphicsTexture.snapshotAllocations() - before == 1,
+					"reuse means no second allocation");
+
+			canvas.returnSnapshotBuffer(second);
+			for (int i = 0; i < 100; i++) {
+				canvas.returnSnapshotBuffer(canvas.takeSnapshotBuffer());
+			}
+			expect(GraphicsTexture.snapshotAllocations() - before == 1,
+					"a hundred further takes still allocate nothing");
+		} finally {
+			canvas.close();
 		}
 	}
 

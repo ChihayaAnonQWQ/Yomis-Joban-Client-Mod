@@ -117,6 +117,18 @@ public final class GraphicsTexture implements java.io.Closeable {
 	private volatile boolean uploaded;
 
 	/**
+	 * Snapshot buffers waiting to be reused, at most {@link #SNAPSHOT_POOL_LIMIT}.
+	 *
+	 * <p>An animated preset re-uploads every frame, and a 1088x608 canvas is 661,504 ints -- one
+	 * allocation per upload is several hundred MB/s of garbage once a board is animating. Buffers
+	 * are handed out by {@link #takeSnapshotBuffer()} and returned by {@link #returnSnapshotBuffer}
+	 * once the client thread has finished copying them into the texture.</p>
+	 */
+	private final java.util.ArrayDeque<int[]> snapshotPool = new java.util.ArrayDeque<>();
+	/** Enough for the copies that can be in flight at once; more would only waste memory. */
+	private static final int SNAPSHOT_POOL_LIMIT = 3;
+
+	/**
 	 * {@code -Djsblock.pids.canvasStats=true}: once a second per canvas, log how many times the
 	 * script asked for an upload and how many pixel copies actually ran, with their timings.
 	 *
@@ -129,6 +141,8 @@ public final class GraphicsTexture implements java.io.Closeable {
 
 	/** Total {@link #upload()} calls over every canvas; the headless check reads it. */
 	private static final AtomicLong UPLOAD_CALLS = new AtomicLong();
+	/** Buffers allocated so far; see {@link #snapshotAllocations()}. */
+	private static final AtomicLong SNAPSHOT_ALLOCATIONS = new AtomicLong();
 
 	/** Start of the statistics window; zero until the first upload, and only read when stats are on. */
 	private long statsWindowStart;
@@ -311,10 +325,10 @@ public final class GraphicsTexture implements java.io.Closeable {
 
 	/** The GL half of {@link #upload()}; must run on the client thread. */
 	private void applyUpload(int[] argb) {
-		if (closed || failed) {
-			return;
-		}
 		try {
+			if (closed || failed) {
+				return;
+			}
 			DynamicTexture texture = this.dynamicTexture;
 			if (texture == null) {
 				/* The one allocation that needs a GL context, and it happens on first use rather than
@@ -351,6 +365,8 @@ public final class GraphicsTexture implements java.io.Closeable {
 			}
 		} catch (Throwable t) {
 			degrade(t.toString());
+		} finally {
+			returnSnapshotBuffer(argb);
 		}
 	}
 
@@ -372,7 +388,7 @@ public final class GraphicsTexture implements java.io.Closeable {
 	 * two.</p>
 	 */
 	private int[] snapshotPixels() {
-		final int[] argb = new int[width * height];
+		final int[] argb = takeSnapshotBuffer();
 		synchronized (this) {
 			final BufferedImage image = this.bufferedImage;
 			if (image.getType() == BufferedImage.TYPE_INT_ARGB
@@ -384,6 +400,45 @@ public final class GraphicsTexture implements java.io.Closeable {
 			}
 		}
 		return argb;
+	}
+
+	/**
+	 * A buffer of the right size: a returned one when there is one, a new array otherwise.
+	 *
+	 * <p>The array is only ever written on the script thread and read on the client thread while it
+	 * is checked out, so no two owners ever share one.</p>
+	 */
+	/**
+	 * Buffers allocated since the JVM started.
+	 *
+	 * <p>Package-visible so the headless check can assert that a redrawing canvas stops allocating
+	 * once it has a buffer to reuse -- which is the whole point of the pool.</p>
+	 */
+	static long snapshotAllocations() {
+		return SNAPSHOT_ALLOCATIONS.get();
+	}
+
+	int[] takeSnapshotBuffer() {
+		synchronized (snapshotPool) {
+			final int[] pooled = snapshotPool.poll();
+			if (pooled != null && pooled.length == width * height) {
+				return pooled;
+			}
+		}
+		SNAPSHOT_ALLOCATIONS.incrementAndGet();
+		return new int[width * height];
+	}
+
+	/** Returns a buffer to the pool, or lets it go once the pool is full. */
+	void returnSnapshotBuffer(int[] buffer) {
+		if (buffer == null || buffer.length != width * height) {
+			return;
+		}
+		synchronized (snapshotPool) {
+			if (snapshotPool.size() < SNAPSHOT_POOL_LIMIT) {
+				snapshotPool.push(buffer);
+			}
+		}
 	}
 
 	/** Writes an ARGB snapshot into a {@code NativeImage}, swapping red and blue on the way. */
